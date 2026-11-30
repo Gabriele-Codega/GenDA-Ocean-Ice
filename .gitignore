@@ -24,3 +24,5 @@ tmp/
 */tests/*
 
 logs/*
+
+slurm-*.out

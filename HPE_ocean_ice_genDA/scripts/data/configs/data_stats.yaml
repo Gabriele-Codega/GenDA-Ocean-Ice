@@ -16,11 +16,9 @@ hardware:
     cpus: 60
     ram: 60GB
     time: "12:00:00"
-    gpus: 1
     partition: "parry"
   aggregate:
     cpus: 60
     ram: 60GB
     time: "12:00:00"
     partition: "parry"
-    gpus: 1
