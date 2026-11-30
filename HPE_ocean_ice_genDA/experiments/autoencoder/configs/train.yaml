@@ -3,8 +3,8 @@ defaults:
   - optim: soap
 
 grids:
-  main: GLORYS
-  forcing: null
+  main: glorys_25
+  forcing: era5
 
 train:
   update_steps: 100_000
@@ -36,5 +36,4 @@ loss:
   level_weighting: false
   l2_weight: 0.
 
-slurm_account: sail
 wandb_entity: montefiore_sail

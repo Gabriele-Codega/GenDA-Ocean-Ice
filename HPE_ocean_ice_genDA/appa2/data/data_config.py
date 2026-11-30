@@ -55,14 +55,14 @@ class dataset_config:
         else:
             self.bathymetry_mask = None
 
-        if self.grid in ["glorys", "N_320"]:
+        if self.grid in ["glorys_25", "era5"]:
             self.dataset = GlorysDataset
         else:
             self.dataset = None
 
 def get_dataset_specs(starting_grid: SUPPORTED_GRIDS):
 
-    if starting_grid.lower() == "glorys":
+    if starting_grid.lower() == "glorys_25":
         
         return dataset_config(
             grid = starting_grid,

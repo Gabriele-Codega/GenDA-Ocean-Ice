@@ -90,9 +90,7 @@ def train(
 
 
     data_configs = get_dataset_specs(cfg.grids.main)    
-    #(
-     #   SUB_PRESSURE_LEVELS if cfg.train.sub_pressure_levels else GLORYS_DEPTH_LEVELS
-    #)
+  
     has_forcing = cfg.grids.get("forcing", None) is not None
     FORCING_VARIABLES = ATM_FORCING_VARIABLES if has_forcing else []
 
@@ -505,7 +503,7 @@ def train(
                     for channel_id, var_depth in enumerate(OCEAN_VARIABLES):
                         for level_id, level in enumerate(data_configs.depth_levels):
                             idx = channel_id * len(data_configs.depth_levels) + level_id
-                            logs[f"valid/atmosphere_rmse/{var_depth}_{level}m"] = depth_error[
+                            logs[f"valid/depth_rmse/{var_depth}_{level}m"] = depth_error[
                                 idx
                             ].item()
 
@@ -664,7 +662,7 @@ if __name__ == "__main__":
         num_nodes = args.nodes
         num_gpus = args.gpus // num_nodes
     else:
-        gpu_per_nodes = 8 if args.partition == "ia" else 4  # gpu
+        gpu_per_nodes = 4  # gpu
         num_nodes = args.gpus // gpu_per_nodes if args.gpus >= gpu_per_nodes else 1
         num_gpus = min(args.gpus, gpu_per_nodes)  # Local number of GPUs.
 
