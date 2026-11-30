@@ -7,9 +7,9 @@ from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-DATA_DIR = Path("/lus/scratch/PGooya/data/glorys_daily_25")
-MASK_FILE = Path("/path/to/surface_wet_mask.nc")
-MASK_VARIABLE = "wet_mask"
+DATA_DIR = Path("/lus/scratch/PGooya/data/glorys/glorys_daily_25")
+MASK_FILE = Path("/lus/scratch/PGooya/data/glorys/static_25/glorys_mask_3D.nc")
+MASK_VARIABLE = "mask"
 OCEAN_VALUE = 1  # Set to 0 for a mask with 0=ocean and 1=land.
 VARIABLES = ("siconc", "sithick")
 GRID_DIMS = ("latitude", "longitude")
