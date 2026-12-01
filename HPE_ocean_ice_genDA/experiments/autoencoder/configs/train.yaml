@@ -32,6 +32,8 @@ valid:
 
 loss:
   error: mse
+  open_covered_sic_weight_ratio: null  # null keeps per-cell reduction; 1 gives both regions equal weight.
+  ice_presence_threshold: 0.0  # In the source concentration units, before standardization.
   latitude_weighting: true
   level_weighting: false
   l2_weight: 0.

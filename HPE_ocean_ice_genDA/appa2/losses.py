@@ -1,12 +1,14 @@
 """Physical/channel weights and masked losses for graph autoencoder training."""
 
 import math
+from pathlib import Path
 from typing import Literal, Optional, Sequence
 
 import torch
 from torch import Tensor, nn
 
 from appa2.data.const import GLORYS_DEPTH_LEVELS
+from appa2.data.transforms import StandardizeTransform
 from appa2.grid import SUPPORTED_GRIDS, create_original_grid
 
 def _coordinates(grid_coords: Tensor) -> Tensor:
@@ -124,6 +126,115 @@ def get_weights(
     return weights
 
 
+class dynamic_ice_loss_config:
+    """Blend open-water and ice-covered errors for reconstructed ice channels.
+
+    State variables follow decoder order, with depth levels expanded where needed.
+    Forcing and context describe model inputs and have no reconstruction indices.
+    The open-to-covered ratio applies to the means within each region.
+    """
+
+    def __init__(
+        self,
+        state_variables: Sequence[str],
+        open_covered_sic_weight_ratio: float | None,
+        stats_path: str | Path,
+        *,
+        ice_presence_threshold: float = 0.0,
+        depths: Sequence[float] | None = None,
+        depth_dim_name: str = "depth",
+    ) -> None:
+        ratio = open_covered_sic_weight_ratio
+        if ratio is not None and (not math.isfinite(ratio) or ratio < 0):
+            raise ValueError("The open-to-covered loss ratio must be finite and nonnegative.")
+        if not math.isfinite(ice_presence_threshold) or ice_presence_threshold < 0:
+            raise ValueError("The ice-presence threshold must be finite and nonnegative.")
+        self.open_covered_sic_weight_ratio = ratio
+        self.state_variables = tuple(state_variables)
+        if self.state_variables.count("siconc") != 1:
+            raise ValueError("Reconstructed state must contain siconc exactly once.")
+        if self.state_variables.count("sithick") > 1:
+            raise ValueError("Reconstructed state can contain sithick at most once.")
+        ice_variables = tuple(
+            name for name in ("siconc", "sithick") if name in self.state_variables
+        )
+
+        with StandardizeTransform._open_stats(stats_path) as stats:
+            if depths is not None and depth_dim_name in stats.dims:
+                stats = stats.sel({depth_dim_name: list(depths)})
+            for name in ice_variables:
+                if stats[name].dims != ("statistic",):
+                    raise ValueError(f"{name} must have scalar mean and standard deviation.")
+            offsets = {}
+            channels = 0
+            for name in self.state_variables:
+                offsets[name] = channels
+                array = stats[name]
+                channels += array.size // array.sizes["statistic"]
+            self.indices = tuple(offsets[name] for name in ice_variables)
+            self.channels = channels
+            mean, std = (
+                torch.as_tensor(stats["siconc"].sel(statistic=key).values)
+                for key in ("mean", "std")
+            )
+        if not math.isfinite(mean.item()) or not math.isfinite(std.item()) or std.item() <= 0:
+            raise ValueError("siconc statistics require a finite mean and positive standard deviation.")
+        self.threshold = ((ice_presence_threshold - mean) / std).item()
+
+    def __call__(
+        self,
+        prediction: Tensor,
+        target: Tensor,
+        weights: Tensor | None = None,
+        criterion: Literal["mse", "mae"] = "mse",
+    ) -> Tensor:
+        """Return channel losses from (B, N, C) tensors ordered siconc, then optional sithick."""
+        channels = len(self.indices)
+        if (
+            prediction.ndim != 3
+            or prediction.shape != target.shape
+            or prediction.shape[-1] != channels
+        ):
+            raise ValueError(f"Ice predictions and targets must both have shape (B, N, {channels}).")
+        if criterion not in ("mse", "mae"):
+            raise ValueError(f"Unknown criterion: {criterion}")
+        dtype = torch.promote_types(prediction.dtype, torch.float32)
+        weights = torch.ones_like(prediction, dtype=dtype) if weights is None else weights.to(dtype)
+        ratio = self.open_covered_sic_weight_ratio
+        if ratio is None:
+            return self._region_mean(prediction, target, weights, criterion)[0]
+
+        concentration = target[..., :1]
+        valid = torch.isfinite(concentration)
+        covered = concentration > self.threshold
+        open_weights = weights * (valid & ~covered)
+        covered_weights = weights * (valid & covered)
+        if ratio == 0:
+            has_covered = covered_weights.sum(dim=(0, 1)) > 0
+            return self._region_mean(
+                prediction, target, torch.where(has_covered, covered_weights, open_weights), criterion
+            )[0]
+        open_loss, has_open = self._region_mean(
+            prediction, target, open_weights, criterion
+        )
+        covered_loss, has_covered = self._region_mean(
+            prediction, target, covered_weights, criterion
+        )
+        open_fraction = ratio / (1 + ratio)
+        covered_fraction = 1 / (1 + ratio)
+        balanced = open_fraction * open_loss + covered_fraction * covered_loss
+        return torch.where(has_open & has_covered, balanced, open_loss + covered_loss)
+
+    @staticmethod
+    def _region_mean(prediction, target, weights, criterion):
+        included = weights > 0
+        error = torch.where(included, prediction.to(weights.dtype) - target.to(weights.dtype), 0.)
+        error = error.square() if criterion == "mse" else error.abs()
+        total = weights.sum(dim=(0, 1))
+        supported = total > 0
+        return (error * weights).sum(dim=(0, 1)) / torch.where(supported, total, 1.), supported
+
+
 class AELoss(nn.Module):
     """Weighted MSE/MAE for predictions and targets shaped (B, N, channels).
 
@@ -133,14 +244,21 @@ class AELoss(nn.Module):
     error evaluation, so masked NaNs/infinities contribute no loss or gradient.
     Reduction divides by the sum of included weights across the batch. Empty
     support raises ValueError; unmasked nonfinite values are not silently hidden.
-
+    An optional ice loss replaces the concentration and, when present, thickness channel means
+    while retaining each channel's total valid weight in the overall reduction.
     """
 
-    def __init__(self, criterion: str = 'mse', weights: Optional[Tensor] = None) -> None:
+    def __init__(
+        self,
+        criterion: str = 'mse',
+        weights: Optional[Tensor] = None,
+        ice_loss_config: dynamic_ice_loss_config | None = None,
+    ) -> None:
         super().__init__()
         if criterion not in ('mse', 'mae'):
             raise ValueError(f"Unknown criterion: {criterion}")
         self.criterion = criterion
+        self.ice_loss_config = ice_loss_config
         if weights is not None:
             if weights.ndim != 2 or not torch.isfinite(weights).all() or (weights < 0).any():
                 raise ValueError("weights must be finite, nonnegative and shaped (channels, N).")
@@ -166,11 +284,32 @@ class AELoss(nn.Module):
             elif mask.shape not in ((n, c), (b, n, c)):
                 raise ValueError("mask must have shape (N,), (N, C) or (B, N, C).")
             weights = weights * mask.to(prediction.device)
-        denominator = weights.sum()
+        ice_config = self.ice_loss_config
+        use_ice_loss = ice_config is not None and ice_config.open_covered_sic_weight_ratio is not None
+        if use_ice_loss:
+            if prediction.shape[-1] != ice_config.channels:
+                raise ValueError("Ice loss state channels do not match the reconstruction.")
+            indices = torch.tensor(ice_config.indices, device=prediction.device)
+            ice_target = target.index_select(-1, indices)
+            ice_weights = weights.index_select(-1, indices)
+            ice_weights = ice_weights * torch.isfinite(ice_target[..., :1])
+            support = ice_weights.sum(dim=(0, 1))
+            other_channels = torch.ones(prediction.shape[-1], dtype=torch.bool, device=prediction.device)
+            other_channels[indices] = False
+            weights = weights * other_channels
+            denominator = weights.sum() + support.sum()
+        else:
+            denominator = weights.sum()
         if denominator <= 0:
             raise ValueError("No positive-weight unmasked entries remain.")
         included = weights > 0
         pred = torch.where(included, prediction.to(dtype), 0.)
         truth = torch.where(included, target.to(dtype), 0.)
         error = (pred - truth).square() if self.criterion == 'mse' else (pred - truth).abs()
-        return (error * weights).sum() / denominator
+        numerator = (error * weights).sum()
+        if use_ice_loss:
+            ice_loss = ice_config(
+                prediction.index_select(-1, indices), ice_target, ice_weights, self.criterion
+            )
+            numerator = numerator + (ice_loss * support).sum()
+        return numerator / denominator

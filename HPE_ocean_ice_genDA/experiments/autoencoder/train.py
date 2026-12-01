@@ -27,7 +27,7 @@ from appa2.data.const import (
 from appa2.data.dataloaders import get_dataloader
 from appa2.data.transforms import StandardizeTransform
 from appa2.diagnostics.plots import plot_image_grid
-from appa2.losses import AELoss, get_weights, get_area_weights
+from appa2.losses import AELoss, dynamic_ice_loss_config, get_weights, get_area_weights
 from appa2.optim import get_optimizer, safe_gd_step
 from appa2.save import safe_load, safe_save, select_ae_architecture
 from appa2.data.data_config import get_dataset_specs
@@ -270,9 +270,21 @@ def train(
                           level_weighting_method=cfg.loss.get("level_weighting_method", "grid_size"),
                           decay_scale=cfg.loss.get("decay_scale", None))
 
+    ice_weight_ratio = cfg.loss.get("open_covered_sic_weight_ratio")
+    ice_config = None
+    if ice_weight_ratio is not None:
+        ice_config = dynamic_ice_loss_config(
+            state_variables=STATE_VARIABLES,
+            open_covered_sic_weight_ratio=ice_weight_ratio,
+            stats_path=data_configs.path_stat_state,
+            ice_presence_threshold=cfg.loss.get("ice_presence_threshold", 0.0),
+            depths=data_configs.depth_levels,
+            depth_dim_name=data_configs.depth_dim_name,
+        )
     model_loss = AELoss(
         criterion=cfg.loss.error,
-        weights=AE_weights
+        weights=AE_weights,
+        ice_loss_config=ice_config,
     )   
     metric_support = AE_weights.T.to(device) > 0
 
