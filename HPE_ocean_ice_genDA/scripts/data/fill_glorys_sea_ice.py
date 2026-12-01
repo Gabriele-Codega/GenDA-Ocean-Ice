@@ -20,13 +20,15 @@ def main():
         raise ValueError("OCEAN_VALUE must be 0 or 1.")
     sources = []
     for variable in VARIABLES:
-        matches = sorted(DATA_DIR.rglob(f"glorys_daily_{variable}_*.nc"))
+        matches = sorted(DATA_DIR.glob(f"glorys_daily_{variable}_*.nc"))
         if not matches:
             raise FileNotFoundError(f"No GLORYS {variable} files found in {DATA_DIR}.")
         sources.extend((source, variable) for source in matches)
 
     with xr.open_dataset(MASK_FILE) as mask_ds:
         mask = mask_ds[MASK_VARIABLE].load()
+    if "depth" in mask.dims:
+        mask = mask.isel(depth = 0)
     if set(mask.dims) != set(GRID_DIMS) or any(dim not in mask.indexes for dim in GRID_DIMS):
         raise ValueError("Expected a 2D mask with latitude and longitude coordinates.")
     if not bool((mask.isnull() | mask.isin([0, 1])).all()):
