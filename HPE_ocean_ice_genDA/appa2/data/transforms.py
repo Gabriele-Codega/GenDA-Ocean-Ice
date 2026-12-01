@@ -55,9 +55,10 @@ class StandardizeTransform:
             return xr.open_zarr(path)
         return xr.open_dataset(path)
 
+    @staticmethod
     def _stats_to_tensor(
-        self, stats: xr.DataArray, variables: Optional[Sequence[str]] = None
-    ) -> Tensor:
+        stats: xr.Dataset, variables: Optional[Sequence[str]] = None
+    ) -> tuple[Tensor, Tensor]:
         r"""Converts Zarr statistics to a tensor.
 
         Args:
@@ -69,6 +70,8 @@ class StandardizeTransform:
         """
         if variables is not None:
             stats = stats[variables]
+        if "statistic" in stats.indexes and {"mean", "std"}.issubset(stats.indexes["statistic"]):
+            stats = stats.sel(statistic=["mean", "std"])
 
         stats_array = stats.to_stacked_array(
             new_dim="z_total",

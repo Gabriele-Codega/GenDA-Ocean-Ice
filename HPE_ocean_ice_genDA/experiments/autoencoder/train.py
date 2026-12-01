@@ -102,7 +102,9 @@ def train(
         depth_dim_name=data_configs.depth_dim_name
     )
 
-    fill_nans = cfg.train.get("fill_nans", False)
+    ice_weight_ratio = cfg.loss.get("open_covered_sic_weight_ratio")
+    # Keep missing targets visible to the loss. prepare_batch still fills model inputs.
+    fill_nans = cfg.train.get("fill_nans", False) and ice_weight_ratio is None
     datasets = [
         data_configs.dataset(
             state_variables_path=data_configs.state_variables_path,
@@ -270,7 +272,6 @@ def train(
                           level_weighting_method=cfg.loss.get("level_weighting_method", "grid_size"),
                           decay_scale=cfg.loss.get("decay_scale", None))
 
-    ice_weight_ratio = cfg.loss.get("open_covered_sic_weight_ratio")
     ice_config = None
     if ice_weight_ratio is not None:
         ice_config = dynamic_ice_loss_config(

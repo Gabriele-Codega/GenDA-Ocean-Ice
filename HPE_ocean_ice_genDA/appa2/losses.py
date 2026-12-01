@@ -55,10 +55,10 @@ def get_weights(
 ) -> Tensor:
     """Build unnormalized float32 weights shaped (channels, N).
 
-    Channel order matches datasets in XXXX: surface variables, then all selected
+    Channel order matches GlorysDataset: surface variables, then all selected
     levels of each depth variable. Variable weights default to one. Horizontal
     area_per_grid has shape (N,), defaults to one, and may use any consistent
-    area units. Output stays on grid_coords.device and retains node order.
+    area units. Output stays on the grid coordinate device and retains node order.
 
     levels are depth centres in metres, positive downward, in dataset channel
     order. grid_size methods estimates layer thickness from midpoint boundaries, with
@@ -130,7 +130,6 @@ class dynamic_ice_loss_config:
     """Blend open-water and ice-covered errors for reconstructed ice channels.
 
     State variables follow decoder order, with depth levels expanded where needed.
-    Forcing and context describe model inputs and have no reconstruction indices.
     The open-to-covered ratio applies to the means within each region.
     """
 
@@ -173,10 +172,8 @@ class dynamic_ice_loss_config:
                 channels += array.size // array.sizes["statistic"]
             self.indices = tuple(offsets[name] for name in ice_variables)
             self.channels = channels
-            mean, std = (
-                torch.as_tensor(stats["siconc"].sel(statistic=key).values)
-                for key in ("mean", "std")
-            )
+            means, stds = StandardizeTransform._stats_to_tensor(stats, list(self.state_variables))
+            mean, std = (values.flatten()[self.indices[0]] for values in (means, stds))
         if not math.isfinite(mean.item()) or not math.isfinite(std.item()) or std.item() <= 0:
             raise ValueError("siconc statistics require a finite mean and positive standard deviation.")
         self.threshold = ((ice_presence_threshold - mean) / std).item()
@@ -198,8 +195,11 @@ class dynamic_ice_loss_config:
             raise ValueError(f"Ice predictions and targets must both have shape (B, N, {channels}).")
         if criterion not in ("mse", "mae"):
             raise ValueError(f"Unknown criterion: {criterion}")
-        dtype = torch.promote_types(prediction.dtype, torch.float32)
-        weights = torch.ones_like(prediction, dtype=dtype) if weights is None else weights.to(dtype)
+        dtype = torch.promote_types(torch.promote_types(prediction.dtype, target.dtype), torch.float32)
+        if weights is None:
+            weights = torch.ones_like(prediction, dtype=dtype)
+        else:
+            weights = weights.to(device=prediction.device, dtype=dtype).expand_as(prediction)
         ratio = self.open_covered_sic_weight_ratio
         if ratio is None:
             return self._region_mean(prediction, target, weights, criterion)[0]
@@ -272,7 +272,7 @@ class AELoss(nn.Module):
         if self.weights is not None and self.weights.shape[1:] != prediction.shape[1:]:
             raise ValueError("weights do not match prediction nodes/channels.")
         # Accumulate half-precision errors/weights in float32 to avoid large-grid overflow.
-        dtype = torch.promote_types(prediction.dtype, torch.float32)
+        dtype = torch.promote_types(torch.promote_types(prediction.dtype, target.dtype), torch.float32)
         weights = torch.ones((), device=prediction.device, dtype=dtype) if self.weights is None else self.weights.to(device=prediction.device, dtype=dtype)
         weights = weights.expand(prediction.shape)
         if mask is not None:
