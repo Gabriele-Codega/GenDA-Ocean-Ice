@@ -52,6 +52,7 @@ from appa2.data.dataloaders import get_dataloader
 from appa2.data.transforms import StandardizeTransform
 from appa2.date import get_date_features, split_daily_interval
 from appa2.losses import get_area_weights, get_weights
+from appa2.nn.gae import GAErequest
 from appa2.save import load_auto_encoder
 
 
@@ -152,7 +153,7 @@ def evaluate_chunk(config, train_config, specs, model_path, interval, shard_path
             finite = torch.isfinite(target)
             model_input = torch.where(finite, target, 0.0)
             context = torch.where(torch.isfinite(context), context, 0.0)
-            _, pred = ae(model_input, dates.to(device), context, forcing)
+            pred = ae(GAErequest(model_input, dates.to(device), context, forcing)).state
             mask = finite & support
             error = torch.where(mask, target - pred.float(), 0.0)
             mse = error.square().sum(dim=1) / mask.sum(dim=1)

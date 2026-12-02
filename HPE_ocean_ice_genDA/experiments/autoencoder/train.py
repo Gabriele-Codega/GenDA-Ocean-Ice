@@ -29,6 +29,7 @@ from appa2.data.transforms import StandardizeTransform
 from appa2.diagnostics.plots import plot_image_grid
 from appa2.losses import AELoss, dynamic_ice_loss_config, get_weights, get_area_weights
 from appa2.optim import get_optimizer, safe_gd_step
+from appa2.nn.gae import GAErequest
 from appa2.save import safe_load, safe_save, select_ae_architecture
 from appa2.data.data_config import get_dataset_specs
 cloudpickle.register_pickle_by_value(appa2)
@@ -364,12 +365,12 @@ def train(
             with torch.autocast(device_type="cuda", dtype=precision):
                 if acc_step + 1 == grad_acc_steps:
                     # Only synchronize the last step
-                    z, x = ae(state, timestamp, context, forcing)
+                    output = ae(GAErequest(state, timestamp, context, forcing))
                 else:
                     with ae.no_sync():
-                        z, x = ae(state, timestamp, context, forcing)
+                        output = ae(GAErequest(state, timestamp, context, forcing))
                 
-                loss = model_loss(x, target, loss_mask) + cfg.loss.l2_weight * (z**2).mean()
+                loss = model_loss(output.state, target, loss_mask) + cfg.loss.l2_weight * (output.latent**2).mean()
 
             # Backward
             if acc_step + 1 == grad_acc_steps:
@@ -441,7 +442,7 @@ def train(
                         device_type="cuda",
                         dtype=precision,
                     ):
-                        _, x = ae(state, timestamp, context, forcing)
+                        x = ae(GAErequest(state, timestamp, context, forcing)).state
                         loss = model_loss(x, target, loss_mask)
                     mask = loss_mask & metric_support
                     error = torch.where(mask, x.float() - target.float(), 0.0)
@@ -466,7 +467,7 @@ def train(
                     state, context, timestamp, forcing, target, loss_mask = prepare_batch(batch)
 
                     with torch.autocast(device_type="cuda", dtype=precision):
-                        _, x = ae(state, timestamp, context, forcing)
+                        x = ae(GAErequest(state, timestamp, context, forcing)).state
                     # Plot the first surface channel on the same support for both panels.
                     mask = loss_mask[..., 0] & metric_support[:, 0]
                     pair = torch.stack((target[..., 0], x[..., 0].float()), dim=-1)

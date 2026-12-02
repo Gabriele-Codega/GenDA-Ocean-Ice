@@ -30,6 +30,7 @@ from appa2.data.data_config import get_dataset_specs
 from appa2.data.dataloaders import get_dataloader
 from appa2.data.transforms import StandardizeTransform
 from appa2.date import split_daily_interval
+from appa2.nn.gae import GAErequest
 from appa2.save import load_auto_encoder
 
 
@@ -191,11 +192,9 @@ def dump_to_latent(config):
         for idx, batch in enumerate(dataloader):
             state, context, date, forcing = prepare_batch(batch)
 
-            z, ff = autoencoder.encode(state, 
-                                      date, 
-                                      context, 
-                                      forcing, 
-                                      return_forcing_features=True)
+            z, ff = autoencoder.encode(
+                GAErequest(state, date, context, forcing, return_forcing_features=True)
+            )
 
             dumped_states.append(z.cpu().numpy())
             if has_forcing:
