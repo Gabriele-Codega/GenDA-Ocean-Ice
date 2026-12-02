@@ -34,6 +34,15 @@ class StandardizeTransform:
                 stats = stats.sel(**{depth_dim_name:depths})
 
             self.state_mean, self.state_std = self._stats_to_tensor(stats, state_variables)
+            self._ice_channels = []
+            offset = 0
+            variables = stats.data_vars if state_variables is None else state_variables
+            for name in variables:
+                field = stats[name]
+                channels = field.size // field.sizes["statistic"]
+                if name in ("siconc", "sithick") and channels == 1:
+                    self._ice_channels.append((name, offset))
+                offset += channels
             if forcing_variables is not None:
                 self.forcing_mean, self.forcing_std = self._stats_to_tensor(
                     stats, forcing_variables
@@ -108,8 +117,49 @@ class StandardizeTransform:
         Returns:
             A tuple of tensors representing the unstandardized state and forcing, both of shape :math:`(T, Z, Lat, Lon)`.
         """
-        state = (state * self.state_std) + self.state_mean
+        state = (state * self.state_std.to(state.device)) + self.state_mean.to(state.device)
         if forcing is not None and self.forcing_mean is not None:
-            forcing = (forcing * self.forcing_std) + self.forcing_mean
+            forcing = (forcing * self.forcing_std.to(forcing.device)) + self.forcing_mean.to(forcing.device)
 
         return state, forcing
+
+
+def postprocess_ice_outputs(
+    transform: StandardizeTransform,
+    state: Tensor,
+    forcing: Optional[Tensor] = None,
+    ice_presence_logits: Optional[Tensor] = None,
+    *,
+    valid_mask: Optional[Tensor] = None,
+) -> tuple[Tensor, Optional[Tensor], Optional[Tensor]]:
+    """Return physical-unit state and forcing, and optional ice probabilities.
+
+    State and forcing use (..., channels, latitude, longitude) layout.
+    Logits use the state layout without the channel axis. Supply a Boolean
+    keep mask broadcastable to the logits for padded or otherwise invalid
+    cells. Excluded probabilities are NaN. Concentration must be a fraction.
+    """
+    state, forcing = transform.unstandardize(state, forcing)
+    valid_sic = None
+    for name, channel in transform._ice_channels:
+        values = state[..., channel, :, :]
+        if name == "siconc":
+            valid_sic = torch.isfinite(values)
+            state[..., channel, :, :] = values.clamp(0, 1)
+        else:
+            state[..., channel, :, :] = values.clamp_min(0)
+
+    probabilities = None
+    if ice_presence_logits is not None:
+        expected_shape = (*state.shape[:-3], *state.shape[-2:])
+        if ice_presence_logits.shape != expected_shape:
+            raise ValueError(f"Ice-presence logits must have shape {expected_shape}.")
+        probabilities = ice_presence_logits.sigmoid()
+        if valid_sic is not None:
+            probabilities = probabilities.masked_fill(~valid_sic, torch.nan)
+        if valid_mask is not None:
+            if valid_mask.dtype != torch.bool:
+                raise ValueError("valid_mask must be Boolean, with True for valid cells.")
+            probabilities = probabilities.masked_fill(~valid_mask.to(probabilities.device), torch.nan)
+
+    return state, forcing, probabilities
