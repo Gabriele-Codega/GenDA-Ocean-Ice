@@ -103,9 +103,10 @@ def train(
         depth_dim_name=data_configs.depth_dim_name
     )
 
+    predict_ice_presence = cfg.ae.get("predict_ice_presence", False)
     ice_weight_ratio = cfg.loss.get("open_covered_sic_weight_ratio")
     # Keep missing targets visible to the loss. prepare_batch still fills model inputs.
-    fill_nans = cfg.train.get("fill_nans", False) and ice_weight_ratio is None
+    fill_nans = cfg.train.get("fill_nans", False) and ice_weight_ratio is None and not predict_ice_presence
     datasets = [
         data_configs.dataset(
             state_variables_path=data_configs.state_variables_path,
@@ -274,7 +275,7 @@ def train(
                           decay_scale=cfg.loss.get("decay_scale", None))
 
     ice_config = None
-    if ice_weight_ratio is not None:
+    if ice_weight_ratio is not None or predict_ice_presence:
         ice_config = dynamic_ice_loss_config(
             state_variables=STATE_VARIABLES,
             open_covered_sic_weight_ratio=ice_weight_ratio,
@@ -345,7 +346,7 @@ def train(
             forcing = rearrange(forcing.to(device, non_blocking=True), protocol)
             forcing = torch.where(torch.isfinite(forcing), forcing, 0.0)
 
-        return state, context, timestamp, forcing, target, loss_mask
+        return GAErequest(state, timestamp, context, forcing), target, loss_mask
 
     for step in update_steps:
         start = time.time()
@@ -360,18 +361,22 @@ def train(
 
         for acc_step in range(grad_acc_steps):
             batch = next(train_iter)
-            state, context, timestamp, forcing, target, loss_mask = prepare_batch(batch)
+            input, target, loss_mask = prepare_batch(batch)
 
             # Forward
             with torch.autocast(device_type="cuda", dtype=precision):
                 if acc_step + 1 == grad_acc_steps:
                     # Only synchronize the last step
-                    output = ae(GAErequest(state, timestamp, context, forcing))
+                    output = ae(input)
                 else:
                     with ae.no_sync():
-                        output = ae(GAErequest(state, timestamp, context, forcing))
+                        output = ae(input)
                 
-                loss = model_loss(output.state, target, loss_mask).total + cfg.loss.l2_weight * (output.latent**2).mean()
+                loss_output = model_loss(
+                    output.state, target, loss_mask,
+                    ice_presence_logits=output.ice_presence_logits,
+                )
+                loss = loss_output.total + cfg.loss.l2_weight * (output.latent**2).mean()
 
             # Backward
             if acc_step + 1 == grad_acc_steps:
@@ -383,7 +388,7 @@ def train(
                 with ae.no_sync():
                     scaler.scale(loss / grad_acc_steps).backward()
 
-            losses.append(loss.detach())
+            losses.append(torch.stack((loss.detach(), loss_output.ice_bce.detach())))
 
         # LR scheduler
         scheduler.step()
@@ -414,10 +419,13 @@ def train(
             dist.gather(grads, grads_list, dst=0)
 
             if rank == 0:
-                losses = torch.cat(losses_list).cpu()
+                losses, ice_bce = torch.cat(losses_list).cpu().unbind(dim=1)
                 grads = torch.cat(grads_list).cpu()
                 logs["train/losses/mean"] = losses.mean().item()
                 logs["train/losses/std"] = losses.std(unbiased=False).item()
+                if predict_ice_presence:
+                    logs["train/ice_bce/mean"] = ice_bce.mean().item()
+                    logs["train/ice_bce/std"] = ice_bce.std(unbiased=False).item()
                 logs["train/grad_norm/mean"] = grads.mean().item()
                 logs["train/grad_norm/std"] = grads.std(unbiased=False).item()
                 logs["train/lr"] = optimizer.param_groups[0]["lr"]
@@ -437,22 +445,25 @@ def train(
                 surf_errors = []
                 depth_errors = []
                 for batch in valid_quant_loader:
-                    state, context, timestamp, forcing, target, loss_mask = prepare_batch(batch)
+                    input, target, loss_mask = prepare_batch(batch)
 
                     with torch.autocast(
                         device_type="cuda",
                         dtype=precision,
                     ):
-                        x = ae(GAErequest(state, timestamp, context, forcing)).state
-                        loss = model_loss(x, target, loss_mask).reconstruction
+                        output = ae(input)
+                        x = output.state
+                        loss_output = model_loss(
+                            x, target, loss_mask, ice_presence_logits=output.ice_presence_logits,
+                        )
                     mask = loss_mask & metric_support
                     error = torch.where(mask, x.float() - target.float(), 0.0)
                     rmse = (error.square().sum(dim=1) / mask.sum(dim=1)).sqrt()
-                    valid_losses.append(loss)
+                    valid_losses.append(torch.stack((loss_output.reconstruction, loss_output.ice_bce)))
                     surf_errors.append(rmse[:, :len(SURFACE_VARIABLES)])
                     depth_errors.append(rmse[:, len(SURFACE_VARIABLES):])
 
-                    del x, state, context, target
+                    del output, input, target
 
                 valid_losses = torch.stack(valid_losses)
                 surf_errors = torch.cat(surf_errors)
@@ -465,10 +476,10 @@ def train(
                 for batch in valid_quali_loader:
                     batch_size, trajectory_size = batch[0].shape[:2]
                     longitude_size = batch[0].shape[-1]
-                    state, context, timestamp, forcing, target, loss_mask = prepare_batch(batch)
+                    input, target, loss_mask = prepare_batch(batch)
 
                     with torch.autocast(device_type="cuda", dtype=precision):
-                        x = ae(GAErequest(state, timestamp, context, forcing)).state
+                        x = ae(input).state
                     # Plot the first surface channel on the same support for both panels.
                     mask = loss_mask[..., 0] & metric_support[:, 0]
                     pair = torch.stack((target[..., 0], x[..., 0].float()), dim=-1)
@@ -480,8 +491,8 @@ def train(
                         B=batch_size,
                     )
                     snapshots.append(pair[:, 0].contiguous())
-                    dates.append(timestamp.reshape(batch_size, trajectory_size, -1)[:, 0])
-                    del x, state, context, target
+                    dates.append(input.time.reshape(batch_size, trajectory_size, -1)[:, 0])
+                    del x, input, target
 
                 snapshots = torch.cat(snapshots)
                 dates = torch.cat(dates)
@@ -505,9 +516,12 @@ def train(
                 dist.gather(dates, dates_list, dst=0)
 
                 if rank == 0:
-                    valid_losses = torch.cat(losses_list).cpu()
+                    valid_losses, ice_bce = torch.cat(losses_list).cpu().unbind(dim=1)
                     logs["valid/losses/mean"] = valid_losses.mean().item()
                     logs["valid/losses/std"] = valid_losses.std(unbiased=False).item()
+                    if predict_ice_presence:
+                        logs["valid/ice_bce/mean"] = ice_bce.mean().item()
+                        logs["valid/ice_bce/std"] = ice_bce.std(unbiased=False).item()
 
                     surf_error = torch.cat(surface_rmse, 0).cpu().nanmean(0)
                     depth_error = torch.cat(depth_rmse, 0).cpu().nanmean(0)
