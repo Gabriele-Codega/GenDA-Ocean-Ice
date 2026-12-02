@@ -2,7 +2,7 @@
 
 import math
 from pathlib import Path
-from typing import Literal, Optional, Sequence
+from typing import Literal, NamedTuple, Optional, Sequence
 
 import torch
 from torch import Tensor, nn
@@ -10,6 +10,15 @@ from torch import Tensor, nn
 from appa2.data.const import GLORYS_DEPTH_LEVELS
 from appa2.data.transforms import StandardizeTransform
 from appa2.grid import SUPPORTED_GRIDS, create_original_grid
+
+
+class AELossOutput(NamedTuple):
+    """Total loss, reconstruction loss, and weighted ice BCE (zero without logits)."""
+
+    total: Tensor
+    reconstruction: Tensor
+    ice_bce: Tensor
+
 
 def _coordinates(grid_coords: Tensor) -> Tensor:
     """Validate latitude/longitude coordinates without changing node order."""
@@ -140,6 +149,7 @@ class dynamic_ice_loss_config:
         stats_path: str | Path,
         *,
         ice_presence_threshold: float = 0.0,
+        ice_presence_weight: float = 1.0,
         depths: Sequence[float] | None = None,
         depth_dim_name: str = "depth",
     ) -> None:
@@ -148,6 +158,9 @@ class dynamic_ice_loss_config:
             raise ValueError("The open-to-covered loss ratio must be finite and nonnegative.")
         if not math.isfinite(ice_presence_threshold) or ice_presence_threshold < 0:
             raise ValueError("The ice-presence threshold must be finite and nonnegative.")
+        if not math.isfinite(ice_presence_weight) or ice_presence_weight < 0:
+            raise ValueError("ice_presence_weight must be finite and nonnegative.")
+        self.ice_presence_weight = ice_presence_weight
         self.open_covered_sic_weight_ratio = ratio
         self.state_variables = tuple(state_variables)
         if self.state_variables.count("siconc") != 1:
@@ -184,8 +197,10 @@ class dynamic_ice_loss_config:
         target: Tensor,
         weights: Tensor | None = None,
         criterion: Literal["mse", "mae"] = "mse",
-    ) -> Tensor:
-        """Return channel losses from (B, N, C) tensors ordered siconc, then optional sithick."""
+        *,
+        ice_presence_logits: Tensor | None = None,
+    ) -> Tensor | tuple[Tensor, Tensor]:
+        """Return ice channel losses and, when logits are supplied, a separate BCE."""
         channels = len(self.indices)
         if (
             prediction.ndim != 3
@@ -200,6 +215,24 @@ class dynamic_ice_loss_config:
             weights = torch.ones_like(prediction, dtype=dtype)
         else:
             weights = weights.to(device=prediction.device, dtype=dtype).expand_as(prediction)
+        reconstruction = self._reconstruction(prediction, target, weights, criterion)
+        if ice_presence_logits is None:
+            return reconstruction
+        ice_bce = self._ice_presence_loss(ice_presence_logits, target[..., 0], weights[..., 0])
+        return reconstruction, self.ice_presence_weight * ice_bce
+
+    def _ice_presence_loss(self, logits: Tensor, concentration: Tensor, weights: Tensor) -> Tensor:
+        if logits.shape != concentration.shape:
+            raise ValueError("Ice-presence logits must have shape (B, N).")
+        included = torch.isfinite(concentration) & (weights > 0)
+        weights = torch.where(included, weights, 0.)
+        logits = torch.where(included, logits.to(weights.dtype), 0.)
+        labels = (concentration > self.threshold).to(weights.dtype)
+        error = nn.functional.binary_cross_entropy_with_logits(logits, labels, reduction="none")
+        total = weights.sum()
+        return (error * weights).sum() / torch.where(total > 0, total, 1.)
+
+    def _reconstruction(self, prediction, target, weights, criterion):
         ratio = self.open_covered_sic_weight_ratio
         if ratio is None:
             return self._region_mean(prediction, target, weights, criterion)[0]
@@ -265,8 +298,11 @@ class AELoss(nn.Module):
             weights = weights.detach().T.unsqueeze(0).float().clone()
         self.register_buffer('weights', weights)
 
-    def forward(self, prediction: Tensor, target: Tensor, mask: Optional[Tensor] = None) -> Tensor:
-        """Reduce error over the intersection of positive weights and mask."""
+    def forward(
+        self, prediction: Tensor, target: Tensor, mask: Optional[Tensor] = None,
+        *, ice_presence_logits: Tensor | None = None,
+    ) -> AELossOutput:
+        """Return the total, reconstruction, and weighted ice BCE losses."""
         if prediction.ndim != 3 or prediction.shape != target.shape:
             raise ValueError("prediction and target must have identical shape (B, N, channels).")
         if self.weights is not None and self.weights.shape[1:] != prediction.shape[1:]:
@@ -285,13 +321,16 @@ class AELoss(nn.Module):
                 raise ValueError("mask must have shape (N,), (N, C) or (B, N, C).")
             weights = weights * mask.to(prediction.device)
         ice_config = self.ice_loss_config
+        if ice_presence_logits is not None and ice_config is None:
+            raise ValueError("Ice-presence logits require an ice loss config.")
         use_ice_loss = ice_config is not None and ice_config.open_covered_sic_weight_ratio is not None
-        if use_ice_loss:
+        if use_ice_loss or ice_presence_logits is not None:
             if prediction.shape[-1] != ice_config.channels:
                 raise ValueError("Ice loss state channels do not match the reconstruction.")
             indices = torch.tensor(ice_config.indices, device=prediction.device)
             ice_target = target.index_select(-1, indices)
             ice_weights = weights.index_select(-1, indices)
+        if use_ice_loss:
             ice_weights = ice_weights * torch.isfinite(ice_target[..., :1])
             support = ice_weights.sum(dim=(0, 1))
             other_channels = torch.ones(prediction.shape[-1], dtype=torch.bool, device=prediction.device)
@@ -307,9 +346,16 @@ class AELoss(nn.Module):
         truth = torch.where(included, target.to(dtype), 0.)
         error = (pred - truth).square() if self.criterion == 'mse' else (pred - truth).abs()
         numerator = (error * weights).sum()
-        if use_ice_loss:
+        if use_ice_loss or ice_presence_logits is not None:
             ice_loss = ice_config(
-                prediction.index_select(-1, indices), ice_target, ice_weights, self.criterion
+                prediction.index_select(-1, indices), ice_target, ice_weights, self.criterion,
+                ice_presence_logits=ice_presence_logits,
             )
+            if ice_presence_logits is not None:
+                ice_loss, ice_bce = ice_loss
+        if use_ice_loss:
             numerator = numerator + (ice_loss * support).sum()
-        return numerator / denominator
+        reconstruction = numerator / denominator
+        if ice_presence_logits is None:
+            return AELossOutput(reconstruction, reconstruction, reconstruction.new_zeros(()))
+        return AELossOutput(reconstruction + ice_bce, reconstruction, ice_bce)
