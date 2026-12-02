@@ -404,7 +404,7 @@ class GraphPoolAttention(nn.Module):
 
         self.checkpointing = checkpointing
 
-    def _forward(self, x: Tensor) -> Tensor:
+    def _forward(self, x: Tensor, return_hidden: bool = False) -> Tensor | tuple[Tensor, Tensor]:
         q = self.features_proj(self.q_coords)
         k = x + self.features_proj(self.k_coords)
 
@@ -417,13 +417,14 @@ class GraphPoolAttention(nn.Module):
         y = self.attn(q, k, self.edges) + self.q_bias(self.q_coords)
         y = y + self.ffn(self.norm_ffn(y))
 
-        return self.out_proj(y)
+        output = self.out_proj(y)
+        return (output, y) if return_hidden else output
 
-    def forward(self, x: Tensor) -> Tensor:
+    def forward(self, x: Tensor, *, return_hidden: bool = False) -> Tensor | tuple[Tensor, Tensor]:
+        """Pool onto the query grid, optionally returning features before projection."""
         if self.checkpointing and triggers.ENABLE_CHECKPOINTING:
-            return checkpoint(self._forward, x, use_reentrant=False)
-        else:
-            return self._forward(x)
+            return checkpoint(self._forward, x, return_hidden, use_reentrant=False)
+        return self._forward(x, return_hidden)
 
 
 class GraphSelfAttention(nn.Module):

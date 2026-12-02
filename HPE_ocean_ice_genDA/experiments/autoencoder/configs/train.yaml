@@ -2,6 +2,9 @@ defaults:
   - ae: ico7to5
   - optim: soap
 
+ae:
+  predict_ice_presence: false
+
 grids:
   main: glorys_25
   forcing: era5
@@ -32,6 +35,7 @@ valid:
 loss:
   error: mse
   open_covered_sic_weight_ratio: null  # null keeps per-cell reduction; 1 gives both regions equal weight.
+  ice_presence_weight: 1.0  # Multiplier for the auxiliary loss when wired into training.
   ice_presence_threshold: 0.0  # In the source concentration units, before standardization.
   latitude_weighting: true
   level_weighting: false

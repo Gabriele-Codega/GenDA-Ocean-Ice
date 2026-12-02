@@ -53,6 +53,7 @@ class GAEoutput:
         latent: Latent encoding :math:`(B, M_latent, Z_latent)`.
         ice_presence_logits: Raw score per grid cell, with shape (B, N). Used directly for binary cross-entropy
             with logits, or apply .sigmoid() to get ice-presence probabilities.
+            Values outside the polar mask are zero placeholders.
         forcing_features: List of forcing encoding tensors on icosphere grids: with shape :math:`(B, M_i, Z_i)` at each level.
 
     """
@@ -229,6 +230,7 @@ class GraphAE(nn.Module):
         forcing_in_channels: Optional[int] = None,
         forcing_pooling_area: Optional[Sequence[float]] = None,
         forcing_pooling_method: str = "distance",
+        predict_ice_presence: bool = False,
         **kwargs,
     ):
         super().__init__()
@@ -491,6 +493,7 @@ class GraphAE(nn.Module):
 
         self.encoder = nn.ModuleList(self.encoder)
         self.decoder = nn.ModuleList(self.decoder)
+        self.ice_presence_head = nn.Linear(hid_channels[0], 1) if predict_ice_presence else None
         self.encoder_context_embedding = nn.ModuleList(self.encoder_context_embedding)
         self.decoder_context_embedding = nn.ModuleList(self.decoder_context_embedding)
 
@@ -571,11 +574,14 @@ class GraphAE(nn.Module):
         encoder_input = dataclasses.replace(input, return_forcing_features=True)
 
         z, forcing_features = self.encode(encoder_input)
-        x = self._decode(z, input.time, input.context, forcing_features)
+        x, ice_presence_logits = self._decode(
+            z, input.time, input.context, forcing_features, return_ice_presence=True
+        )
 
         return GAEoutput(
             state=x,
             latent=z,
+            ice_presence_logits=ice_presence_logits,
             forcing_features=forcing_features if input.return_forcing_features else None,
         )
 
@@ -625,7 +631,7 @@ class GraphAE(nn.Module):
         forcing_features = self.encode_forcing(forcing, t)
         return self._decode(z, t, c, forcing_features)
 
-    def _decode(self, z, t, c, forcing_features):
+    def _decode(self, z, t, c, forcing_features, *, return_ice_presence: bool = False):
         # Compose context as timestamp features and given physical context
         t = self.encode_date(t)
         if c is not None:
@@ -639,7 +645,8 @@ class GraphAE(nn.Module):
         z = z + torch.randn_like(z) * self.noise_level
 
         context_idx = 0
-        for d_block in self.decoder:
+        regional_logits = None
+        for i, d_block in enumerate(self.decoder):
             if isinstance(d_block, GraphPoolAttention):
                 z = z + self.decoder_context_embedding[context_idx](pooled_context[context_idx])
                 if forcing_features is not None:
@@ -647,11 +654,22 @@ class GraphAE(nn.Module):
                         forcing_features[-1 - context_idx]
                     )
                 context_idx += 1
-            z = d_block(z)
+            if return_ice_presence and self.ice_presence_head is not None and i == len(self.decoder) - 1:
+                z, hidden = d_block(z, return_hidden=True)
+                regional_logits = self.ice_presence_head(hidden).squeeze(-1)
+            else:
+                z = d_block(z)
 
         output = z.new_zeros( ##PG: If a polar cap fileter is used, the output shape will be different from the input shape. This is to ensure that the output shape is consistent with the input shape. 
             (*z.shape[:-2], self.polar_mask.numel(), z.shape[-1])
         )
         output[..., self.polar_mask, :] = z
 
-        return output ##PG: this used to be z. Becareful with other scripts.
+        if not return_ice_presence:
+            return output
+
+        logits = None
+        if regional_logits is not None:
+            logits = regional_logits.new_zeros(output.shape[:-1])
+            logits[..., self.polar_mask] = regional_logits
+        return output, logits
