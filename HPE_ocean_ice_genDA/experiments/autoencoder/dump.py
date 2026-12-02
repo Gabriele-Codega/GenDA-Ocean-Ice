@@ -187,14 +187,12 @@ def dump_to_latent(config):
                 forcing = rearrange(forcing.to("cuda", non_blocking=True), protocol)
                 forcing = torch.where(torch.isfinite(forcing), forcing, 0.0)
 
-            return state, context, timestamp, forcing
+            return GAErequest(state, timestamp, context, forcing, True)
 
         for idx, batch in enumerate(dataloader):
-            state, context, date, forcing = prepare_batch(batch)
+            input = prepare_batch(batch)
 
-            z, ff = autoencoder.encode(
-                GAErequest(state, date, context, forcing, return_forcing_features=True)
-            )
+            z, ff = autoencoder.encode(input)
 
             dumped_states.append(z.cpu().numpy())
             if has_forcing:
