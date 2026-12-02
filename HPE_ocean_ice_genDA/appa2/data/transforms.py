@@ -125,11 +125,11 @@ class StandardizeTransform:
 
 
 def postprocess_ice_outputs(
-    transform: StandardizeTransform,
     state: Tensor,
     forcing: Optional[Tensor] = None,
     ice_presence_logits: Optional[Tensor] = None,
     *,
+    transform: Optional[StandardizeTransform] = None,
     valid_mask: Optional[Tensor] = None,
 ) -> tuple[Tensor, Optional[Tensor], Optional[Tensor]]:
     """Return physical-unit state and forcing, and optional ice probabilities.
@@ -139,7 +139,8 @@ def postprocess_ice_outputs(
     keep mask broadcastable to the logits for padded or otherwise invalid
     cells. Excluded probabilities are NaN. Concentration must be a fraction.
     """
-    state, forcing = transform.unstandardize(state, forcing)
+    if transform is not None:
+        state, forcing = transform.unstandardize(state, forcing)
     valid_sic = None
     for name, channel in transform._ice_channels:
         values = state[..., channel, :, :]
