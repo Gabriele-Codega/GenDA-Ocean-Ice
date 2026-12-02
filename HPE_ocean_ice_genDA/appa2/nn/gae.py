@@ -19,7 +19,47 @@ from appa2.grid import (
 )
 from appa2.nn.graph import GraphPoolAttention, GraphSelfAttention, GraphDistancePool
 from appa2.nn.layers import Linear, SirenEmbedding
+import dataclasses
 
+
+@dataclasses.dataclass
+class GAErequest:
+    """
+    GAE input request contract.
+
+    Arguments:
+        state: State tensor containing variables of interest, with shape :math:`(B, N, Z)`.
+        time: Timestamp tensor, with shape :math:`(B, 4)`.
+        context: Context tensor, with shape :math:`(B, N, K)`.
+        forcing: Native forcing tensor (B, N_forcing, forcing_in_channels).
+            Required exactly when forcing_grid is configured.
+        return_forcing_features: Whether to return forcing encodings.
+
+        """
+    state: Tensor
+    time: Tensor
+    context: Optional[Tensor] = None
+    forcing: Optional[Tensor] = None
+    return_forcing_features: bool = False
+
+
+@dataclasses.dataclass
+class GAEoutput:
+    """
+    GAE output contract.
+
+    Arguments:
+        state: Reconstructed state tensor containing variables of interest, with shape :math:`(B, N, Z)`.
+        latent: Latent encoding :math:`(B, M_latent, Z_latent)`.
+        ice_presence_logits: Raw score per grid cell, with shape (B, N). Used directly for binary cross-entropy
+            with logits, or apply .sigmoid() to get ice-presence probabilities.
+        forcing_features: List of forcing encoding tensors on icosphere grids: with shape :math:`(B, M_i, Z_i)` at each level.
+
+    """
+    state: Tensor
+    latent: Tensor
+    ice_presence_logits: Optional[Tensor] = None
+    forcing_features: Optional[list[Tensor]] = None
 
 
 class ForcingEncoder(nn.Module):
@@ -177,7 +217,7 @@ class GraphAE(nn.Module):
         self_attention_hops: Optional[Sequence[int]] = None,
         polar_cap_filter_longitude_bands: Optional[Sequence[float]] = None,
         polar_cap_filter_min_latitudes: Optional[Sequence[float]] = None,
-        starting_grid: SUPPORTED_GRIDS = "N_320",
+        starting_grid: SUPPORTED_GRIDS = "n_320",
         saturation: str = "softclip2",
         saturation_bound: float = 5.0,
         noise_level: float = 0.0,
@@ -522,31 +562,29 @@ class GraphAE(nn.Module):
 
         return self.forcing_encoder(forcing, t)
 
-    def forward(self, x: Tensor, t: Tensor, c: Optional[Tensor] = None,
-                forcing: Optional[Tensor] = None, 
-                return_forcing_features: bool = False):
+    def forward(self, input: GAErequest) -> GAEoutput:
         r"""
         Arguments:
-            x: State tensor containing variables of interest, with shape :math:`(B, N, Z)`.
-            t: Timestamp tensor, with shape :math:`(B, 4)`.
-            c: Context tensor, with shape :math:`(B, N, K)`.
-            forcing: Native forcing tensor (B, N_forcing, forcing_in_channels).
-                Required exactly when forcing_grid is configured.
+            input: State, timestamp, optional context and forcing, and a flag
+                controlling whether to return forcing encodings.
         """
-        z, forcing_features = self.encode(x, t, c, forcing, True)
-        x = self._decode(z, t, c, forcing_features)
-        if return_forcing_features:
-            return z, x, forcing_features
-        return z, x
+        encoder_input = dataclasses.replace(input, return_forcing_features=True)
 
-    def encode(self, x: Tensor, t: Tensor, c: Optional[Tensor] = None,
-               forcing: Optional[Tensor] = None,
-               return_forcing_features: bool = False):
+        z, forcing_features = self.encode(encoder_input)
+        x = self._decode(z, input.time, input.context, forcing_features)
+
+        return GAEoutput(
+            state=x,
+            latent=z,
+            forcing_features=forcing_features if input.return_forcing_features else None,
+        )
+
+    def encode(self, input: GAErequest):
         """Encode ocean state; configured forcing is required on its native grid."""
-        self._check_forcing_batch(forcing, x)
-        forcing_features = self.encode_forcing(forcing, t)
-        z = self._encode(x, t, c, forcing_features)
-        if return_forcing_features:
+        self._check_forcing_batch(input.forcing, input.state)
+        forcing_features = self.encode_forcing(input.forcing, input.time)
+        z = self._encode(input.state, input.time, input.context, forcing_features)
+        if input.return_forcing_features:
             return z, forcing_features
         return z
 
