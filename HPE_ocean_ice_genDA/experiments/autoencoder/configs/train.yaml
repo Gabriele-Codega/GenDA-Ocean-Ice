@@ -9,22 +9,21 @@ grids:
 train:
   update_steps: 100_000
   # Number of elements that can fit at once on a gpu
-  batch_element_per_gpu: 1
+  batch_element_per_gpu: 8
   # Effective batch size for one optimizer step
   batch_size_per_step: 64
   num_workers: 4
   precision: float32
   # Minimal number of samples seen to log statistics
-  log_interval: 1024
+  log_interval: 500
   # Minimal number of samples seen to save checkpoints
-  save_interval: 8192
+  save_interval: 500
   shuffle_training: true
   trajectory_size: 1
-  sub_pressure_levels: false
   fill_nans: false
 
 valid:
-  log_interval: 16384
+  log_interval: 8000
   # Quantitative
   n_valid_samples: 64
   # Qualitative

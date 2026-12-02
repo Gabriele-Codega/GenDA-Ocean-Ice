@@ -1,4 +1,4 @@
-state_grid: glorys
+state_grid: glorys_25
 ae_config_path: /home/users/e45119/GenDA/HPE_ocean_ice_genDA/experiments/autoencoder/configs/ae/ico7to5.yaml  # Defaults to the checked-in ico7to5 GAE configuration
 output_path: /lus/scratch/PGooya/data/glorys/stats/state_forcing_stats.nc  # .nc for NetCDF, .zarr or no suffix for Zarr
 
@@ -15,10 +15,10 @@ hardware:
   chunk:
     cpus: 60
     ram: 60GB
-    time: "12:00:00"
+    time: "2:00:00"
     partition: "parry"
   aggregate:
     cpus: 60
     ram: 60GB
-    time: "12:00:00"
+    time: "2:00:00"
     partition: "parry"

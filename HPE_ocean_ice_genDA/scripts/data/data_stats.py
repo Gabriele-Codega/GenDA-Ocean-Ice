@@ -26,7 +26,7 @@ from appa2.date import split_daily_interval
 from appa2.grid import PolarCapFilter
 
 
-def polar_grid_mask(coords, polar_filter):
+def polar_grid_mask_regular_grids(coords, polar_filter):
     """Evaluate the GAE filter in the dataset's latitude-longitude order."""
     latitude = torch.as_tensor(coords["latitude"], dtype=torch.float32)
     longitude = torch.as_tensor(coords["longitude"], dtype=torch.float32)
@@ -116,8 +116,11 @@ def compute_statistics(config):
 
         state_mask = forcing_mask = None
         if polar_filter is not None:
-            state_mask = polar_grid_mask(dataset._ocean_coords, polar_filter).cuda()
-            forcing_mask = polar_grid_mask(dataset._forcing_coords, polar_filter).cuda()
+            if config.state_grid.lower() == "glorys_25":
+                state_mask = polar_grid_mask_regular_grids(dataset._ocean_coords, polar_filter).cuda()
+                forcing_mask = polar_grid_mask_regular_grids(dataset._forcing_coords, polar_filter).cuda()
+            elif config.state_grid.lower() == "riops":
+                raise NotImplementedError
 
         len_dl = len(dataloader)
 
