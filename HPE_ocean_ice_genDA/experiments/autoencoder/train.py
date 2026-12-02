@@ -280,6 +280,7 @@ def train(
             open_covered_sic_weight_ratio=ice_weight_ratio,
             stats_path=data_configs.path_stat_state,
             ice_presence_threshold=cfg.loss.get("ice_presence_threshold", 0.0),
+            ice_presence_weight=cfg.loss.get("ice_presence_weight", 1.0),
             depths=data_configs.depth_levels,
             depth_dim_name=data_configs.depth_dim_name,
         )
@@ -370,7 +371,7 @@ def train(
                     with ae.no_sync():
                         output = ae(GAErequest(state, timestamp, context, forcing))
                 
-                loss = model_loss(output.state, target, loss_mask) + cfg.loss.l2_weight * (output.latent**2).mean()
+                loss = model_loss(output.state, target, loss_mask).total + cfg.loss.l2_weight * (output.latent**2).mean()
 
             # Backward
             if acc_step + 1 == grad_acc_steps:
@@ -443,7 +444,7 @@ def train(
                         dtype=precision,
                     ):
                         x = ae(GAErequest(state, timestamp, context, forcing)).state
-                        loss = model_loss(x, target, loss_mask)
+                        loss = model_loss(x, target, loss_mask).reconstruction
                     mask = loss_mask & metric_support
                     error = torch.where(mask, x.float() - target.float(), 0.0)
                     rmse = (error.square().sum(dim=1) / mask.sum(dim=1)).sqrt()
