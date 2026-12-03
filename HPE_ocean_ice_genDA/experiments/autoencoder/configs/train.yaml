@@ -4,11 +4,11 @@ defaults:
 
 ae:
   predict_ice_presence: false
+  use_xfa: false
 
 grids:
   main: glorys_25
   forcing: era5
-  use_xfa: false
 
 train:
   update_steps: 100_000
