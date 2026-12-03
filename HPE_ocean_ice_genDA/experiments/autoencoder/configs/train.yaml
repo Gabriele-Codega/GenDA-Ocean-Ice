@@ -8,7 +8,7 @@ ae:
 grids:
   main: glorys_25
   forcing: era5
-  ae.use_xfa: false
+  use_xfa: false
 
 train:
   update_steps: 100_000
