@@ -8,14 +8,15 @@ ae:
 grids:
   main: glorys_25
   forcing: era5
+  ae.use_xfa: false
 
 train:
   update_steps: 100_000
   # Number of elements that can fit at once on a gpu
   batch_element_per_gpu: 8
   # Effective batch size for one optimizer step
-  batch_size_per_step: 64
-  num_workers: 4
+  batch_size_per_step: 32
+  num_workers: 0
   precision: float32
   # Minimal number of samples seen to log statistics
   log_interval: 500

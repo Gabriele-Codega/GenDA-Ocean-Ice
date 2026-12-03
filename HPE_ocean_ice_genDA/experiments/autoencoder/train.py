@@ -632,11 +632,11 @@ if __name__ == "__main__":
         help="Enforces a number of nodes. Useful to avoid needing full nodes.",
     )
     parser.add_argument("--ram", type=str, default="60GB", help="Amount of RAM per GPU.")
-    parser.add_argument("--time", type=str, default="2-00:00:00", help="Time limit.")
+    parser.add_argument("--time", type=str, default="12:00:00", help="Time limit.")
     parser.add_argument(
         "--partition",
         type=str,
-        default="gpu",
+        default="parry",
         help="Slurm partition.",
     )
     parser.add_argument("--lap-start", type=int, default=0, help="Lap number to start from.")
@@ -714,7 +714,6 @@ if __name__ == "__main__":
             ram=ram,
             time=args.time,
             partition=args.partition,
-            account=cfg.slurm_account,
             array=range(lap_start, lap_start + args.laps),
             array_throttle=1,
         ),
