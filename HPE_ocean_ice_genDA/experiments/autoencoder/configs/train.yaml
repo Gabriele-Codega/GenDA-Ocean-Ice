@@ -11,12 +11,12 @@ grids:
   forcing: era5
 
 train:
-  update_steps: 100_000
+  update_steps: 30_000
   # Number of elements that can fit at once on a gpu
-  batch_element_per_gpu: 8
+  batch_element_per_gpu: 2
   # Effective batch size for one optimizer step
   batch_size_per_step: 32
-  num_workers: 0
+  num_workers: 4
   precision: float32
   # Minimal number of samples seen to log statistics
   log_interval: 500

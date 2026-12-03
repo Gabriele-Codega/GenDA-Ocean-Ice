@@ -8,7 +8,8 @@ from pathlib import Path
 
 from .hydra import compose
 
-PROJECT = Path(__file__).resolve().parents[2]
+PROJECT = Path("/lus/scratch/PGooya/experiments") 
+# Path(__file__).resolve().parents[2]
 DATA = Path("/lus/scratch/PGooya/data")
 
 PATH_AE = PROJECT / "autoencoders"

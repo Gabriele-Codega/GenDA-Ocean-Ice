@@ -26,3 +26,5 @@ tmp/
 logs/*
 
 slurm-*.out
+
+*/wandb/*
