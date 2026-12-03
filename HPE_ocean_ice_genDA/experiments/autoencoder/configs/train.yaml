@@ -41,4 +41,4 @@ loss:
   level_weighting: false
   l2_weight: 0.
 
-wandb_entity: montefiore_sail
+wandb_entity: Ocean_Ice_GenDA

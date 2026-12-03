@@ -234,7 +234,7 @@ def train(
 
         wandb_args = dict(
             name=run_name,
-            project="appa_ae",
+            project="appa2_ae",
             entity=cfg.wandb_entity,
             config=wandb_config,
             group=f"train_{runid}",
