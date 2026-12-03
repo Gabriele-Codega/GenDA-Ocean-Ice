@@ -34,6 +34,7 @@ valid:
   n_valid_samples: 64
   # Qualitative
   n_valid_snapshots: 6
+  snapshot_variables: [zos]
 
 loss:
   error: mse

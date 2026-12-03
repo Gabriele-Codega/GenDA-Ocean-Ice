@@ -82,6 +82,13 @@ def train(
     # Data
     n_valid_samples = cfg.valid.n_valid_samples
     n_snapshots = cfg.valid.n_valid_snapshots
+    snapshot_variables = cfg.valid.get("snapshot_variables", ["zos"])
+    if not snapshot_variables or isinstance(snapshot_variables, str):
+        raise ValueError("valid.snapshot_variables must be a nonempty list of surface variables.")
+    unknown = [name for name in snapshot_variables if name not in SURFACE_VARIABLES]
+    if unknown:
+        raise ValueError(f"Unknown snapshot variables {unknown}. Choose from {SURFACE_VARIABLES}.")
+    snapshot_indices = [SURFACE_VARIABLES.index(name) for name in snapshot_variables]
     lnum_samples = [
         None,
         # Pad the number of samples to be divisible by the world size
@@ -481,17 +488,19 @@ def train(
 
                     with torch.autocast(device_type="cuda", dtype=precision):
                         x = ae(input).state
-                    # Plot the first surface channel on the same support for both panels.
-                    mask = loss_mask[..., 0] & metric_support[:, 0]
-                    pair = torch.stack((target[..., 0], x[..., 0].float()), dim=-1)
+                    # Use the same valid cells for truth and reconstruction.
+                    mask = loss_mask[..., snapshot_indices] & metric_support[:, snapshot_indices]
+                    pair = torch.stack(
+                        (target[..., snapshot_indices], x[..., snapshot_indices].float()), dim=-1
+                    )
                     pair = pair.masked_fill(~mask[..., None], torch.nan)
                     pair = rearrange(
-                        pair,
+                        pair.flatten(-2),
                         data_configs.rearange_protocol_inverse,
                         Lon=longitude_size,
                         B=batch_size,
                     )
-                    snapshots.append(pair[:, 0].contiguous())
+                    snapshots.append(pair[:, 0].unflatten(1, (len(snapshot_indices), 2)).contiguous())
                     dates.append(input.time.reshape(batch_size, trajectory_size, -1)[:, 0])
                     del x, input, target
 
@@ -549,25 +558,25 @@ def train(
                     dates, snapshots = zip(*pairs)
                     dates = dates[:n_snapshots]
                     snapshots = torch.stack(snapshots[:n_snapshots])
-                    # Set the same vmap for all snapshots
-                    truth = snapshots[:, 0]
-                    finite_truth = truth[torch.isfinite(truth)]
-                    vmin = finite_truth.min().item() if finite_truth.numel() else None
-                    vmax = finite_truth.max().item() if finite_truth.numel() else None
-                    snapshots = rearrange(snapshots, "B T ... -> (T B) ...")
+                    for index, variable in enumerate(snapshot_variables):
+                        panels = snapshots[:, index]
+                        truth = panels[:, 0]
+                        finite_truth = truth[torch.isfinite(truth)]
+                        vmin = finite_truth.min().item() if finite_truth.numel() else None
+                        vmax = finite_truth.max().item() if finite_truth.numel() else None
 
-                    fig = plot_image_grid(
-                        snapshots,
-                        shape=(2, n_snapshots),
-                        vmin=vmin,
-                        vmax=vmax,
-                        x_titles=dates,
-                        fontsize=24,
-                        tex_font=False,
-                        origin="lower" if data_configs.grid in ("glorys", "glorys_25") else None,
-                    )
-                    logs["valid/snapshots"] = wandb.Image(fig)
-                    plt.close()
+                        fig = plot_image_grid(
+                            rearrange(panels, "B P ... -> (P B) ..."),
+                            shape=(2, len(dates)),
+                            vmin=vmin,
+                            vmax=vmax,
+                            x_titles=dates,
+                            fontsize=24,
+                            tex_font=False,
+                            origin="lower" if data_configs.grid in ("glorys", "glorys_25") else None,
+                        )
+                        logs[f"valid/snapshots_{variable}"] = wandb.Image(fig)
+                        plt.close(fig)
 
                     if logs["valid/losses/mean"] < best_val_loss:
                         best_val_loss = logs["valid/losses/mean"]
