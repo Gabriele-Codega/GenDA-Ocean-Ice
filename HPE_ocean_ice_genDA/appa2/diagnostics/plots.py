@@ -90,6 +90,7 @@ def plot_image_grid(
     masked_values_color: str = "white",
     tex_font: bool = True,
     origin: Optional[str] = None,
+    roll_longitude: bool = False,
 ) -> Figure:
     """A function to display data images on a grid.
 
@@ -122,10 +123,11 @@ def plot_image_grid(
         plt.rc("text", usetex=True)
         plt.rc("font", family="serif")
 
-    if mask is not None:
+    if roll_longitude and mask is not None:
         mask = mask.roll(W // 2, dims=-1)
 
-    data = data.roll(W // 2, dims=-1)
+    if roll_longitude:
+        data = data.roll(W // 2, dims=-1)
 
     cmap = mpl.colormaps.get_cmap(cmap)
     cmap.set_bad(color=masked_values_color)
