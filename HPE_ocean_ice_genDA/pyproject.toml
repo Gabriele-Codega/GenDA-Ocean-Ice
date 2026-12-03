@@ -37,7 +37,7 @@ dev = [
 
 gpu = [
   "dawgz==1.0.4",
-  "wandb==0.17.1",
+  "wandb==0.27.2",
 ]
 
 # Legacy CUDA-only option; not selected by the supported Pixi environments.
