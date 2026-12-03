@@ -135,6 +135,7 @@ def train(
             dataset=dataset,
             batch_size=cfg.train.batch_element_per_gpu,
             num_workers=cfg.train.num_workers,
+            prefetch_factor=cfg.train.get("prefetch_factor"),
             shuffle=shuffle,
             rank=rank,
             world_size=world_size,

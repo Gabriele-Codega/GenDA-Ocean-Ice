@@ -16,7 +16,9 @@ train:
   batch_element_per_gpu: 2
   # Effective batch size for one optimizer step
   batch_size_per_step: 32
-  num_workers: 4
+  num_workers: 0
+  # Batches prefetched per worker. Null uses the PyTorch default.
+  prefetch_factor: null
   precision: float32
   # Minimal number of samples seen to log statistics
   log_interval: 500

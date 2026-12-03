@@ -12,6 +12,7 @@ def get_dataloader(
     world_size: Optional[int] = None,
     drop_last_ddp: bool = True,
     pin_memory: bool = True,
+    prefetch_factor: Optional[int] = None,
     **kwargs: Any,
 ) -> DataLoader:
     r"""Returns a possibly-distributed data loader for a given dataset.
@@ -28,6 +29,8 @@ def get_dataloader(
         drop_last_ddp: If true, adds indices to make the dataset length divisible by world_size.
                        If false, will ignore the last elements so that the dataset length is divisible.
         pin_memory: Pin the memory for faster move to the GPU.
+        prefetch_factor: Batches prefetched per worker. None uses the PyTorch
+                         default. Ignored when num_workers is zero.
         kwargs: Additional arguments passed to the DataLoader.
     """
 
@@ -47,6 +50,7 @@ def get_dataloader(
         sampler=sampler,
         shuffle=shuffle if sampler is None else False,
         pin_memory=pin_memory,
+        prefetch_factor=prefetch_factor if kwargs.get("num_workers", 0) else None,
         **kwargs,
     )
 
