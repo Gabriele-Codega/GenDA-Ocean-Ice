@@ -564,6 +564,7 @@ def train(
                         x_titles=dates,
                         fontsize=24,
                         tex_font=False,
+                        origin="lower" if data_configs.grid in ("glorys", "glorys_25") else None,
                     )
                     logs["valid/snapshots"] = wandb.Image(fig)
                     plt.close()

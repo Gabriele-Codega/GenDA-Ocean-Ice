@@ -89,6 +89,7 @@ def plot_image_grid(
     border=0.1,
     masked_values_color: str = "white",
     tex_font: bool = True,
+    origin: Optional[str] = None,
 ) -> Figure:
     """A function to display data images on a grid.
 
@@ -105,6 +106,8 @@ def plot_image_grid(
         x_titles: List of titles written below each column. Defaults to None.
         y_titles: List of titles written on the left of each row. Defaults to None.
         fontsize: The fontsize of the x/y titles. Defaults to 32.
+        origin: Place the first row at the top ("upper") or bottom ("lower").
+                None uses the Matplotlib default.
 
     Returns:
         The figure containing the differents data images in the specified grid.
@@ -142,13 +145,13 @@ def plot_image_grid(
                 ax.axis("off")
 
             if mask is not None:
-                ax.imshow(mask, cmap="grey")
+                ax.imshow(mask, cmap="grey", origin=origin)
             if vmin is not None and vmax is not None:
                 vmin_val = vmin[i * shape[1] + j] if isinstance(vmin, Iterable) else vmin
                 vmax_val = vmax[i * shape[1] + j] if isinstance(vmax, Iterable) else vmax
-                ax.imshow(data[i * shape[1] + j], cmap=cmap, vmin=vmin_val, vmax=vmax_val)
+                ax.imshow(data[i * shape[1] + j], cmap=cmap, vmin=vmin_val, vmax=vmax_val, origin=origin)
             else:
-                ax.imshow(data[i * shape[1] + j], cmap=cmap, alpha=0.9)
+                ax.imshow(data[i * shape[1] + j], cmap=cmap, alpha=0.9, origin=origin)
 
     plt.tight_layout()
     if isinstance(border, float):
