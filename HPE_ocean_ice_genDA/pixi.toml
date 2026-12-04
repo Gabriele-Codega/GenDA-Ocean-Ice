@@ -21,8 +21,7 @@ platforms = ["osx-arm64", "linux-castner", "linux-64"]
 appa2 = { path = ".", editable = true, extras = ["dev"] }
 
 # Pin the CUDA-enabled ARM wheel explicitly; PyPI ARM wheels may be CPU-only.
-[feature.mac-dev.target.linux-aarch64.pypi-dependencies]
-torch = { url = "https://download.pytorch.org/whl/cu126/torch-2.6.0%2Bcu126-cp311-cp311-linux_aarch64.whl" }
+[feature.mac-dev.target.linux-aarch64.pypi-dependencies] torch = { url = "https://download.pytorch.org/whl/cu126/torch-2.6.0%2Bcu126-cp311-cp311-linux_aarch64.whl" }
 
 [feature.gpu-dev-castner]
 # Castner: Grace ARM CPU + Hopper GH200 GPU; CUDA 12.6 runtime.
