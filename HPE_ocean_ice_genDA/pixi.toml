@@ -37,7 +37,7 @@ appa2 = { path = ".", editable = true, extras = ["dev", "gpu"] }
 [environments]
 mac-dev = ["mac-dev"]
 gpu-dev-castner = ["gpu-dev-castner"]
-gpu-dev-protage = ["gpu-dev-protage"]
+gpu-dev-portage = ["gpu-dev-portage"]
 
 [feature.mac-dev.target.linux-64.pypi-dependencies]
 torch = { url = "https://download.pytorch.org/whl/rocm6.4/torch-2.9.1%2Brocm6.4-cp311-cp311-manylinux_2_28_x86_64.whl" }
@@ -48,22 +48,22 @@ torch = { url = "https://download.pytorch.org/whl/rocm6.4/torch-2.9.1%2Brocm6.4-
 pytorch-triton-rocm = { url = "https://download.pytorch.org/whl/pytorch_triton_rocm-3.5.1-cp311-cp311-linux_x86_64.whl" }
 appa2 = { path = ".", editable = true, extras = ["dev", "gpu"] }
 
-[feature.gpu-dev-protage]
-# Protage: x86-64 + MI300A (gfx942); use the site's rocm/6.4.1 module.
+[feature.gpu-dev-portage]
+# portage: x86-64 + MI300A (gfx942); use the site's rocm/6.4.1 module.
 platforms = ["osx-arm64", "linux-castner", "linux-64"]
 
-[feature.gpu-dev-protage.target.osx-arm64.pypi-dependencies]
+[feature.gpu-dev-portage.target.osx-arm64.pypi-dependencies]
 appa2 = { path = ".", editable = true, extras = ["dev"] }
 
-[feature.gpu-dev-protage.target.linux-aarch64.pypi-dependencies]
+[feature.gpu-dev-portage.target.linux-aarch64.pypi-dependencies]
 torch = { url = "https://download.pytorch.org/whl/cu126/torch-2.6.0%2Bcu126-cp311-cp311-linux_aarch64.whl" }
 appa2 = { path = ".", editable = true, extras = ["dev", "gpu"] }
 
-[feature.gpu-dev-protage.target.linux-64.pypi-dependencies]
+[feature.gpu-dev-portage.target.linux-64.pypi-dependencies]
 torch = { url = "https://download.pytorch.org/whl/rocm6.4/torch-2.9.1%2Brocm6.4-cp311-cp311-manylinux_2_28_x86_64.whl" }
 pytorch-triton-rocm = { url = "https://download.pytorch.org/whl/pytorch_triton_rocm-3.5.1-cp311-cp311-linux_x86_64.whl" }
 appa2 = { path = ".", editable = true, extras = ["dev", "gpu"] }
 
-[feature.gpu-dev-protage.dependencies]
+[feature.gpu-dev-portage.dependencies]
 jupyterlab = "==4.2.2"
 ipykernel = "==6.29.5"
